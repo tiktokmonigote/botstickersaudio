@@ -115,6 +115,14 @@ export async function crearRegistro({ url, token, botId, prefijo = process.env.R
       return JSON.parse(doc.msg, BufferJSON.reviver);
     },
 
+    // Tras un /reset: el primer bot que vuelva toma el aviso (GETDEL es atómico) y avisa al grupo.
+    async guardarAviso(jid) {
+      await r.cmd('SET', `${prefijo}:aviso`, jid, 'EX', 300);
+    },
+    async tomarAviso() {
+      return r.cmd('GETDEL', `${prefijo}:aviso`);
+    },
+
     async resumen() {
       await r.cmd('ZREMRANGEBYSCORE', kPend, '-inf', Date.now() - maxEdadMs).catch(() => {});
       const [sinTerminar, hechos] = await r.pipeline([['ZCARD', kPend], ['GET', kHechos]]);
