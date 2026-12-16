@@ -92,6 +92,7 @@ async function descargar(contenido, tipo) {
 const TAREA_MAX_SEG = Number(process.env.TAREA_MAX_SEG || 240);
 // Vigilante de silencio: si el bot está "conectado" pero no recibe ningún mensaje en SILENCIO_MAX_MIN, fuerza una reconexión.
 const SILENCIO_MAX_MIN = Number(process.env.SILENCIO_MAX_MIN || 20);
+const APPEND_MAX_MIN = Number(process.env.APPEND_MAX_MIN || 45); // edad máxima de pedidos que llegan en diferido
 let ultimoMensaje = Date.now();
 let recibidos = 0;
 const cola = [];
@@ -806,7 +807,7 @@ async function iniciarBot() {
     logger,
     auth: state,
     browser: ['Ubuntu', 'Chrome', '20.0.04'],
-    markOnlineOnConnect: false,   // no se muestra "en línea": el teléfono sigue recibiendo notificaciones
+    markOnlineOnConnect: process.env.MARCAR_EN_LINEA !== 'false',   // en línea para que WhatsApp entregue los mensajes en tiempo real
     cachedGroupMetadata: (jid) => metadatosGrupo(jid),
     keepAliveIntervalMs: 25_000,
     connectTimeoutMs: 60_000,
@@ -879,7 +880,9 @@ async function iniciarBot() {
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     ultimoMensaje = Date.now();
     recibidos += messages.length;
-    if (type !== 'notify') { console.log(`Mensajes tipo '${type}' ignorados: ${messages.length}`); return; }
+    const esBacklog = type !== 'notify';
+    if (esBacklog && type !== 'append') { console.log(`Mensajes tipo '${type}' ignorados: ${messages.length}`); return; }
+    if (esBacklog) console.log(`Mensajes en diferido ('append'): ${messages.length}; solo se atienden /crea y /brat recientes`);
     for (const msg of messages) {
       if (!msg.message || msg.key.fromMe) continue;
       const contenido = desenvolver(msg.message);
@@ -894,6 +897,14 @@ async function iniciarBot() {
 
       const comando = texto.startsWith('/analizar') ? 'analizar' : /^\/brat(\s|$)/.test(texto) ? 'brat' : texto.startsWith('/crea') ? 'crea' : /^\/(reset|reiniciar)(\s|$)/.test(texto) ? 'reset' : null;
       if (!comando) continue;
+      if (esBacklog) {
+        const ts = aNumero(msg.messageTimestamp);
+        const edadMin = ts ? (Date.now() / 1000 - ts) / 60 : 0;
+        if ((comando !== 'crea' && comando !== 'brat') || edadMin > APPEND_MAX_MIN) {
+          console.log(`Diferido ignorado: /${comando} de hace ${Math.round(edadMin)} min`);
+          continue;
+        }
+      }
       console.log(`Comando /${comando} de ${msg.key.participant || msg.key.remoteJid} en ${msg.key.remoteJid} (cola ${pendientes()})`);
       const limite = revisarLimite(msg, comando);
       if (limite.limitado) {
@@ -952,7 +963,7 @@ async function iniciarBot() {
       console.error('Registro de pedidos desactivado:', e.message);
     }
   }
-  console.log('Código: reset-admin v2 (2026-12-15)');
+  console.log('Código: reset-admin v3 en-línea+diferidos (2026-12-16)');
   setInterval(() => {
     if (estado !== 'conectado' || !sockActual) return;
     const silencioMin = (Date.now() - ultimoMensaje) / 60_000;
