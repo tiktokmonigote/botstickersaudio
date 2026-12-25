@@ -1,0 +1,63 @@
+// Sesión de WhatsApp guardada en MongoDB: sobrevive a reinicios y despliegues (no pide código de nuevo).
+// Cada bot debe usar su propia base de datos (nombre al final de MONGODB_URI, p. ej. /sesion_bot1).
+import * as Baileys from '@whiskeysockets/baileys';
+
+const { initAuthCreds, BufferJSON, proto } = Baileys;
+
+export async function usarAuthMongoDB({ uri, logger }) {
+  const { MongoClient } = await import('mongodb');
+  const cliente = new MongoClient(uri, { serverSelectionTimeoutMS: 15_000 });
+  await cliente.connect();
+  const col = cliente.db().collection('sesion');
+
+  const serializar = (v) => JSON.stringify(v, BufferJSON.replacer);
+  const leer = (t) => JSON.parse(t, BufferJSON.reviver);
+
+  const guardado = await col.findOne({ _id: 'creds' });
+  const creds = guardado ? leer(guardado.v) : initAuthCreds();
+
+  const llaves = {
+    get: async (tipo, ids) => {
+      const res = {};
+      if (!ids.length) return res;
+      const docs = await col.find({ _id: { $in: ids.map((id) => `${tipo}-${id}`) } }).toArray();
+      const porId = new Map(docs.map((d) => [d._id, d.v]));
+      for (const id of ids) {
+        const t = porId.get(`${tipo}-${id}`);
+        let v = t ? leer(t) : null;
+        if (tipo === 'app-state-sync-key' && v) v = proto.Message.AppStateSyncKeyData.fromObject(v);
+        res[id] = v;
+      }
+      return res;
+    },
+    set: async (data) => {
+      const ops = [];
+      for (const tipo in data) {
+        for (const id in data[tipo]) {
+          const v = data[tipo][id];
+          const _id = `${tipo}-${id}`;
+          ops.push(v
+            ? { updateOne: { filter: { _id }, update: { $set: { v: serializar(v) } }, upsert: true } }
+            : { deleteOne: { filter: { _id } } });
+        }
+      }
+      if (ops.length) await col.bulkWrite(ops, { ordered: false });
+    }
+  };
+
+  // Caché en memoria de las claves: menos consultas a la base de datos.
+  const keys = typeof Baileys.makeCacheableSignalKeyStore === 'function'
+    ? Baileys.makeCacheableSignalKeyStore(llaves, logger)
+    : llaves;
+
+  return {
+    state: { creds, keys },
+    saveCreds: async () => {
+      await col.updateOne({ _id: 'creds' }, { $set: { v: serializar(creds) } }, { upsert: true });
+    },
+    // Borra toda la sesión guardada (cuando WhatsApp la cierra desde el teléfono).
+    limpiar: async () => {
+      await col.deleteMany({});
+    }
+  };
+}
