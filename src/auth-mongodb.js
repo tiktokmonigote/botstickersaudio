@@ -4,10 +4,19 @@ import * as Baileys from '@whiskeysockets/baileys';
 
 const { initAuthCreds, BufferJSON, proto } = Baileys;
 
+// Una sola conexión por proceso: cada reconexión del bot reutiliza el mismo cliente (evita fugas de conexiones).
+let clientePromesa = null;
+async function obtenerCliente(uri) {
+  if (!clientePromesa) {
+    const { MongoClient } = await import('mongodb');
+    const c = new MongoClient(uri, { serverSelectionTimeoutMS: 15_000, maxPoolSize: 5 });
+    clientePromesa = c.connect().catch((e) => { clientePromesa = null; throw e; });
+  }
+  return clientePromesa;
+}
+
 export async function usarAuthMongoDB({ uri, logger, dbName }) {
-  const { MongoClient } = await import('mongodb');
-  const cliente = new MongoClient(uri, { serverSelectionTimeoutMS: 15_000 });
-  await cliente.connect();
+  const cliente = await obtenerCliente(uri);
   const col = cliente.db(dbName || undefined).collection('sesion');
 
   const serializar = (v) => JSON.stringify(v, BufferJSON.replacer);
