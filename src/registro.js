@@ -10,7 +10,7 @@ export async function crearRegistro({ uri, botId, leaseMs = 180_000, maxEdadMs =
     throw new Error("falta el paquete 'mongodb' en package.json");
   }
 
-  const cliente = new MongoClient(uri, { serverSelectionTimeoutMS: 15_000 });
+  const cliente = new MongoClient(uri, { serverSelectionTimeoutMS: 15_000, maxPoolSize: 5 });
   await cliente.connect();
   const base = cliente.db(process.env.REGISTRO_DB || 'registro');
   const col = base.collection('pedidos');
